@@ -4,11 +4,12 @@ const {
   sendInstagramMessage,
   sendPrivateReply,
   getUserProfileName,
-  hasEarlierBusinessMessage,
+  latestBusinessMessageTime,
 } = require('../lib/instagramApi');
 const { sendLeadAlert } = require('../lib/whatsappApi');
 const { extractPhoneNumber } = require('../lib/phoneDetector');
 const {
+  HANDOFF_WINDOW_MS,
   markManualHandoff,
   isManualHandoff,
   getLastTopic,
@@ -45,14 +46,16 @@ async function replyToSender(senderId, text) {
   await sendInstagramMessage(senderId, text);
 }
 
-// The bot only answers conversations it has followed from the start. A sender it
-// doesn't know yet (e.g. after a server restart) may be mid-conversation with the
-// team, so check the conversation history once before replying.
+// A sender the bot doesn't know yet (e.g. after a server restart) may be talking
+// to the team right now, so check the conversation history once before replying.
+// Only a team message from the last 48 hours counts: an older conversation is over
+// and the bot may answer normally.
 async function checkOngoingConversation(senderId) {
   if (isKnown(senderId)) return;
   try {
-    if (await hasEarlierBusinessMessage(senderId)) {
-      markHumanTakeover(senderId);
+    const lastBusinessAt = await latestBusinessMessageTime(senderId);
+    if (lastBusinessAt && Date.now() - lastBusinessAt < HANDOFF_WINDOW_MS) {
+      markHumanTakeover(senderId, lastBusinessAt);
       return;
     }
   } catch (err) {
