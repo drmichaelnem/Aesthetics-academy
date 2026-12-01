@@ -3,6 +3,7 @@ const { matchReply, matchCommentReply, detectTreatmentTopic } = require('../lib/
 const {
   sendInstagramMessage,
   sendPrivateReply,
+  replyToComment,
   getUserProfileName,
   latestBusinessMessageTime,
 } = require('../lib/instagramApi');
@@ -173,6 +174,19 @@ async function handleCommentCampaign(change, accountId) {
     console.log(`Comment campaign "${campaign.id}": private reply sent`);
   } catch (err) {
     console.error(`Comment campaign "${campaign.id}" failed:`, err.message);
+    return true;
+  }
+
+  // Tell the commenter to look in their messages (a message from someone who
+  // doesn't follow the clinic lands in Requests). The wording varies on purpose.
+  const replies = campaign.publicReplies || [];
+  if (replies.length) {
+    const text = replies[Math.floor(Math.random() * replies.length)];
+    try {
+      await replyToComment(comment.id, text);
+    } catch (err) {
+      console.error(`Comment campaign "${campaign.id}": public reply failed:`, err.message);
+    }
   }
   return true;
 }
