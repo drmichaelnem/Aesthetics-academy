@@ -8,6 +8,7 @@ const {
 } = require('../lib/instagramApi');
 const { sendLeadAlert } = require('../lib/whatsappApi');
 const { extractPhoneNumber } = require('../lib/phoneDetector');
+const { findCampaign, isCampaignMessage } = require('../lib/commentCampaigns');
 const {
   HANDOFF_WINDOW_MS,
   markManualHandoff,
@@ -70,6 +71,7 @@ async function handleMessagingEvent(event) {
   if (event.message.is_echo) {
     // An echo the bot didn't send means someone from the team is answering by
     // hand - stay out of that conversation from here on.
+    if (isCampaignMessage(event.message.text)) return;
     const customerId = event.recipient.id;
     if (!consumeBotMessage(customerId, event.message.text)) {
       markHumanTakeover(customerId);
@@ -151,6 +153,30 @@ async function handleCommentChange(change) {
   }
 }
 
+// Comment campaigns: the keyword on a configured post gets a private message,
+// whatever the general comment auto-reply switch says.
+const campaignRepliedComments = new Set();
+
+async function handleCommentCampaign(change, accountId) {
+  const comment = change.value;
+  if (!comment || !comment.id) return false;
+  if (comment.from && comment.from.id === accountId) return false; // our own comment
+
+  const campaign = findCampaign(comment.media && comment.media.id, comment.text);
+  if (!campaign) return false;
+
+  if (campaignRepliedComments.has(comment.id)) return true;
+  campaignRepliedComments.add(comment.id);
+
+  try {
+    await sendPrivateReply(comment.id, campaign.message);
+    console.log(`Comment campaign "${campaign.id}": private reply sent`);
+  } catch (err) {
+    console.error(`Comment campaign "${campaign.id}" failed:`, err.message);
+  }
+  return true;
+}
+
 router.post('/', async (req, res) => {
   res.sendStatus(200);
 
@@ -161,9 +187,9 @@ router.post('/', async (req, res) => {
     }
 
     for (const change of entry.changes || []) {
-      if (COMMENT_AUTO_REPLIES_ENABLED && change.field === 'comments') {
-        await handleCommentChange(change);
-      }
+      if (change.field !== 'comments') continue;
+      if (await handleCommentCampaign(change, entry.id)) continue;
+      if (COMMENT_AUTO_REPLIES_ENABLED) await handleCommentChange(change);
     }
   }
 });
