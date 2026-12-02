@@ -29,8 +29,14 @@ const router = express.Router();
 // AI mode: gather the customer's burst of messages, wait a human-like moment,
 // then answer once. BOT_MODE=keywords|off (Render env) is the kill switch.
 const AI_DEBOUNCE_MS = Number(process.env.AI_DEBOUNCE_MS || 8000);
+// First answer in a conversation looks like a person typing: 15-40s after the
+// message. Later answers in the same conversation come faster: 5-10s.
 const AI_MIN_DELAY_MS = Number(process.env.AI_MIN_DELAY_MS || 15000);
 const AI_MAX_DELAY_MS = Number(process.env.AI_MAX_DELAY_MS || 40000);
+const AI_FOLLOWUP_MIN_MS = Number(process.env.AI_FOLLOWUP_MIN_MS || 5000);
+const AI_FOLLOWUP_MAX_MS = Number(process.env.AI_FOLLOWUP_MAX_MS || 10000);
+const AI_FOLLOWUP_DEBOUNCE_MS = 2000;
+const burstStart = new Map(); // senderId -> when the customer's latest burst began
 const MAX_HISTORY = 20;
 const transcripts = new Map(); // senderId -> [{ role, text }]
 const aiTimers = new Map(); // senderId -> timeout
@@ -46,9 +52,12 @@ function pushTranscript(senderId, role, text) {
 }
 
 function scheduleAiReply(senderId, text) {
+  const answeredBefore = (transcripts.get(senderId) || []).some((m) => m.role === 'assistant');
   pushTranscript(senderId, 'user', text);
+  if (!aiTimers.has(senderId)) burstStart.set(senderId, Date.now());
   clearTimeout(aiTimers.get(senderId));
-  const timer = setTimeout(() => runAiReply(senderId), AI_DEBOUNCE_MS);
+  const wait = answeredBefore ? AI_FOLLOWUP_DEBOUNCE_MS : AI_DEBOUNCE_MS;
+  const timer = setTimeout(() => runAiReply(senderId), wait);
   aiTimers.set(senderId, timer);
 }
 
@@ -72,7 +81,13 @@ async function runAiReply(senderId) {
     return;
   }
 
-  await new Promise((r) => setTimeout(r, AI_MIN_DELAY_MS + Math.random() * (AI_MAX_DELAY_MS - AI_MIN_DELAY_MS)));
+  const isFollowup = history.some((m) => m.role === 'assistant');
+  const [min, max] = isFollowup ? [AI_FOLLOWUP_MIN_MS, AI_FOLLOWUP_MAX_MS] : [AI_MIN_DELAY_MS, AI_MAX_DELAY_MS];
+  const target = min + Math.random() * (max - min);
+  // Counted from when the customer's message arrived, so the model's own
+  // thinking time is part of the delay instead of added on top.
+  const remaining = target - (Date.now() - (burstStart.get(senderId) || Date.now()));
+  if (remaining > 0) await new Promise((r) => setTimeout(r, remaining));
   // The team may have stepped in while we waited, or a newer message arrived.
   if (isManualHandoff(senderId) || aiTimers.has(senderId)) return;
   try {
