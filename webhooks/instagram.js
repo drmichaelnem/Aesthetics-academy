@@ -77,10 +77,8 @@ async function runAiReply(senderId) {
     }
     return;
   }
-  if (result.action !== 'reply') {
-    console.log(`AI handoff (topic: ${result.topic || '-'}) - left for the team`);
-    return;
-  }
+  if (result.action === 'handoff') console.log(`AI handoff (topic: ${result.topic || '-'})`);
+  if (!result.message || !result.message.trim()) return; // nothing to say - left for the team
 
   const isFollowup = history.some((m) => m.role === 'assistant');
   const [min, max] = isFollowup ? [AI_FOLLOWUP_MIN_MS, AI_FOLLOWUP_MAX_MS] : [AI_MIN_DELAY_MS, AI_MAX_DELAY_MS];
