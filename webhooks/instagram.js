@@ -22,7 +22,66 @@ const {
   consumeBotMessage,
 } = require('../lib/conversationState');
 
+const { generateReply, isAiAvailable } = require('../lib/aiResponder');
+
 const router = express.Router();
+
+// AI mode: gather the customer's burst of messages, wait a human-like moment,
+// then answer once. BOT_MODE=keywords|off (Render env) is the kill switch.
+const AI_DEBOUNCE_MS = Number(process.env.AI_DEBOUNCE_MS || 8000);
+const AI_MIN_DELAY_MS = Number(process.env.AI_MIN_DELAY_MS || 15000);
+const AI_MAX_DELAY_MS = Number(process.env.AI_MAX_DELAY_MS || 40000);
+const MAX_HISTORY = 20;
+const transcripts = new Map(); // senderId -> [{ role, text }]
+const aiTimers = new Map(); // senderId -> timeout
+
+function pushTranscript(senderId, role, text) {
+  const list = transcripts.get(senderId) || [];
+  const last = list[list.length - 1];
+  if (last && last.role === role) last.text += `\n${text}`;
+  else list.push({ role, text });
+  while (list.length > MAX_HISTORY) list.shift();
+  while (list.length && list[0].role !== 'user') list.shift();
+  transcripts.set(senderId, list);
+}
+
+function scheduleAiReply(senderId, text) {
+  pushTranscript(senderId, 'user', text);
+  clearTimeout(aiTimers.get(senderId));
+  const timer = setTimeout(() => runAiReply(senderId), AI_DEBOUNCE_MS);
+  aiTimers.set(senderId, timer);
+}
+
+async function runAiReply(senderId) {
+  aiTimers.delete(senderId);
+  const history = transcripts.get(senderId) || [];
+  if (!history.length || history[history.length - 1].role !== 'user') return;
+
+  const result = await generateReply(history);
+  if (!result) {
+    // AI unavailable: fall back to the keyword engine on the last message.
+    const last = history[history.length - 1].text;
+    const reply = matchReply(last, senderId);
+    if (reply && !isManualHandoff(senderId)) {
+      await replyToSender(senderId, reply).catch((e) => console.error('Fallback reply failed:', e.message));
+    }
+    return;
+  }
+  if (result.action !== 'reply') {
+    console.log(`AI handoff (topic: ${result.topic || '-'}) - left for the team`);
+    return;
+  }
+
+  await new Promise((r) => setTimeout(r, AI_MIN_DELAY_MS + Math.random() * (AI_MAX_DELAY_MS - AI_MIN_DELAY_MS)));
+  // The team may have stepped in while we waited, or a newer message arrived.
+  if (isManualHandoff(senderId) || aiTimers.has(senderId)) return;
+  try {
+    await replyToSender(senderId, result.message);
+    pushTranscript(senderId, 'assistant', result.message);
+  } catch (err) {
+    console.error('Failed to send AI reply:', err.message);
+  }
+}
 
 // Auto-replies to post/reel comments are paused until re-enabled.
 const COMMENT_AUTO_REPLIES_ENABLED = false;
@@ -123,6 +182,11 @@ async function handleMessagingEvent(event) {
   }
 
   if (isManualHandoff(senderId)) return;
+
+  if (text && isAiAvailable()) {
+    scheduleAiReply(senderId, text);
+    return;
+  }
 
   const reply = matchReply(text, senderId);
   if (reply) {
