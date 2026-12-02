@@ -1,14 +1,15 @@
 {
   "name": "aesthetics-academy-message-bot",
   "version": "1.0.0",
-  "description": "Automated keyword-based reply bot for Instagram and WhatsApp messages",
+  "description": "Reply bot for Instagram and WhatsApp messages (AI + keyword fallback)",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
   },
   "dependencies": {
-    "express": "^4.19.2",
+    "@anthropic-ai/sdk": "^1.16.0",
     "dotenv": "^16.4.5",
+    "express": "^4.19.2",
     "node-fetch": "^2.7.0"
   }
 }
