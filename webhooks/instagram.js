@@ -6,6 +6,7 @@ const {
   replyToComment,
   getUserProfileName,
   latestBusinessMessageTime,
+  BOT_MARK,
 } = require('../lib/instagramApi');
 const { sendLeadAlert } = require('../lib/whatsappApi');
 const { extractPhoneNumber } = require('../lib/phoneDetector');
@@ -146,9 +147,10 @@ async function handleMessagingEvent(event) {
   if (event.message.is_echo) {
     // An echo the bot didn't send means someone from the team is answering by
     // hand - stay out of that conversation from here on.
-    if (isCampaignMessage(event.message.text)) return;
+    const echoText = (event.message.text || '').split(BOT_MARK).join('');
+    if (isCampaignMessage(echoText)) return;
     const customerId = event.recipient.id;
-    if (!consumeBotMessage(customerId, event.message.text)) {
+    if (!consumeBotMessage(customerId, echoText)) {
       markHumanTakeover(customerId);
     }
     return;
