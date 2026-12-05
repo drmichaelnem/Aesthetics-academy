@@ -62,6 +62,28 @@ function scheduleAiReply(senderId, text) {
   aiTimers.set(senderId, timer);
 }
 
+// Tells the secretary (WhatsApp) that a customer needs a human answer. Uses the
+// same approved template as the lead alert, so there is no phone number here.
+const alertedMessages = new Set();
+
+async function alertTeam(senderId, customerText, topic) {
+  const key = `${senderId}:${customerText}`;
+  if (alertedMessages.has(key)) return;
+  alertedMessages.add(key);
+  let name = null;
+  try {
+    name = await getUserProfileName(senderId);
+  } catch (err) {
+    console.error('Failed to fetch Instagram profile name:', err.message);
+  }
+  const quote = String(customerText || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+  try {
+    await sendLeadAlert('אין מספר - להשיב באינסטגרם', `דרושה נציגה (${topic || 'פנייה'}): "${quote}"`, name);
+  } catch (err) {
+    console.error('Failed to send team alert:', err.message);
+  }
+}
+
 async function runAiReply(senderId) {
   aiTimers.delete(senderId);
   const history = transcripts.get(senderId) || [];
@@ -78,6 +100,7 @@ async function runAiReply(senderId) {
     return;
   }
   if (result.action === 'handoff') console.log(`AI handoff (topic: ${result.topic || '-'})`);
+  if (result.notify_team) await alertTeam(senderId, history[history.length - 1].text, result.topic);
   if (!result.message || !result.message.trim()) return; // nothing to say - left for the team
 
   const isFollowup = history.some((m) => m.role === 'assistant');
