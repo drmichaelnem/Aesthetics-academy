@@ -6,6 +6,7 @@ const {
   replyToComment,
   getUserProfileName,
   latestBusinessMessageTime,
+  botRepliedRecently,
   BOT_MARK,
 } = require('../lib/instagramApi');
 const { sendLeadAlert } = require('../lib/whatsappApi');
@@ -84,6 +85,34 @@ async function alertTeam(senderId, customerText, topic) {
   }
 }
 
+// A photo or voice message in a conversation the bot answered in the last 48
+// hours (e.g. after it asked for a photo) gets a WhatsApp alert for the secretary.
+const mediaAlertedAt = new Map();
+
+async function alertMediaIfBotWasInvolved(senderId) {
+  if (Date.now() - (mediaAlertedAt.get(senderId) || 0) < 30 * 60 * 1000) return;
+  try {
+    const involved =
+      (transcripts.get(senderId) || []).some((m) => m.role === 'assistant') ||
+      (await botRepliedRecently(senderId, HANDOFF_WINDOW_MS));
+    if (!involved) return;
+    mediaAlertedAt.set(senderId, Date.now());
+    await alertTeam(senderId, '[תמונה או הודעה קולית]', 'מדיה');
+  } catch (err) {
+    console.error('Media alert failed:', err.message);
+  }
+}
+
+function tooSimilar(a, b) {
+  const words = (t) => new Set(String(t).replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter((w) => w.length > 1));
+  const x = words(a);
+  const y = words(b);
+  if (!x.size || !y.size) return false;
+  let common = 0;
+  for (const w of x) if (y.has(w)) common += 1;
+  return common / Math.min(x.size, y.size) > 0.7;
+}
+
 async function runAiReply(senderId) {
   aiTimers.delete(senderId);
   const history = transcripts.get(senderId) || [];
@@ -112,9 +141,23 @@ async function runAiReply(senderId) {
   if (remaining > 0) await new Promise((r) => setTimeout(r, remaining));
   // The team may have stepped in while we waited, or a newer message arrived.
   if (isManualHandoff(senderId) || aiTimers.has(senderId)) return;
+  const lastAnswer = [...history].reverse().find((m) => m.role === 'assistant');
+  if (lastAnswer && tooSimilar(lastAnswer.text, result.message)) {
+    console.log('AI reply skipped: nearly identical to the previous answer');
+    return;
+  }
   try {
     await replyToSender(senderId, result.message);
     pushTranscript(senderId, 'assistant', result.message);
+    // The Dr. Diana benefit goes out as its own message right after the price.
+    const followup = (result.followup_message || '').trim();
+    if (followup) {
+      await new Promise((r) => setTimeout(r, 2000 + Math.random() * 2000));
+      if (!isManualHandoff(senderId) && !aiTimers.has(senderId)) {
+        await replyToSender(senderId, followup);
+        pushTranscript(senderId, 'assistant', followup);
+      }
+    }
   } catch (err) {
     console.error('Failed to send AI reply:', err.message);
   }
@@ -212,6 +255,7 @@ async function handleMessagingEvent(event) {
 
   const isStoryReply = event.message.reply_to && event.message.reply_to.story;
   const hasAttachment = event.message.attachments && event.message.attachments.length > 0;
+  if (hasAttachment && isAiAvailable()) await alertMediaIfBotWasInvolved(senderId);
   if (isStoryReply || hasAttachment) {
     // A shared post/reel or a story reply gives us no reliable context to answer
     // from, so hand this whole conversation off to a human from here on.
