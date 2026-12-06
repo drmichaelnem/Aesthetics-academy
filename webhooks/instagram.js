@@ -6,7 +6,6 @@ const {
   replyToComment,
   getUserProfileName,
   latestBusinessMessageTime,
-  botRepliedRecently,
   BOT_MARK,
 } = require('../lib/instagramApi');
 const { sendLeadAlert } = require('../lib/whatsappApi');
@@ -82,24 +81,6 @@ async function alertTeam(senderId, customerText, topic) {
     await sendLeadAlert('אין מספר - להשיב באינסטגרם', `דרושה נציגה (${topic || 'פנייה'}): "${quote}"`, name);
   } catch (err) {
     console.error('Failed to send team alert:', err.message);
-  }
-}
-
-// A photo or voice message in a conversation the bot answered in the last 48
-// hours (e.g. after it asked for a photo) gets a WhatsApp alert for the secretary.
-const mediaAlertedAt = new Map();
-
-async function alertMediaIfBotWasInvolved(senderId) {
-  if (Date.now() - (mediaAlertedAt.get(senderId) || 0) < 30 * 60 * 1000) return;
-  try {
-    const involved =
-      (transcripts.get(senderId) || []).some((m) => m.role === 'assistant') ||
-      (await botRepliedRecently(senderId, HANDOFF_WINDOW_MS));
-    if (!involved) return;
-    mediaAlertedAt.set(senderId, Date.now());
-    await alertTeam(senderId, '[תמונה או הודעה קולית]', 'מדיה');
-  } catch (err) {
-    console.error('Media alert failed:', err.message);
   }
 }
 
@@ -255,7 +236,6 @@ async function handleMessagingEvent(event) {
 
   const isStoryReply = event.message.reply_to && event.message.reply_to.story;
   const hasAttachment = event.message.attachments && event.message.attachments.length > 0;
-  if (hasAttachment && isAiAvailable()) await alertMediaIfBotWasInvolved(senderId);
   if (isStoryReply || hasAttachment) {
     // A shared post/reel or a story reply gives us no reliable context to answer
     // from, so hand this whole conversation off to a human from here on.
