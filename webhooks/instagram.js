@@ -6,6 +6,7 @@ const {
   replyToComment,
   getUserProfileName,
   latestBusinessMessageTime,
+  recentHistory,
   BOT_MARK,
 } = require('../lib/instagramApi');
 const { sendLeadAlert } = require('../lib/whatsappApi');
@@ -52,7 +53,20 @@ function pushTranscript(senderId, role, text) {
   transcripts.set(senderId, list);
 }
 
-function scheduleAiReply(senderId, text) {
+// After a restart the bot remembers nothing, so load the last messages of the
+// conversation (e.g. so "yes" is understood as an answer to the bot's question).
+async function seedTranscript(senderId) {
+  try {
+    const history = await recentHistory(senderId);
+    while (history.length && history[history.length - 1].role === 'user') history.pop(); // re-added below
+    for (const m of history) pushTranscript(senderId, m.role, m.text);
+  } catch (err) {
+    console.error('Failed to load conversation history:', err.message);
+  }
+}
+
+async function scheduleAiReply(senderId, text) {
+  if (!transcripts.has(senderId)) await seedTranscript(senderId);
   const answeredBefore = (transcripts.get(senderId) || []).some((m) => m.role === 'assistant');
   pushTranscript(senderId, 'user', text);
   if (!aiTimers.has(senderId)) burstStart.set(senderId, Date.now());
