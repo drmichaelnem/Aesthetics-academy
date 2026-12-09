@@ -5,6 +5,7 @@ const instagramWebhook = require('./webhooks/instagram');
 const whatsappWebhook = require('./webhooks/whatsapp');
 const { startInstagramTokenRefresher } = require('./lib/instagramTokenRefresher');
 const { startNudger } = require('./lib/nudger');
+const { diagnoseWhatsapp } = require('./lib/whatsappDiagnose');
 
 const app = express();
 app.use(express.json());
@@ -23,4 +24,5 @@ app.listen(PORT, () => {
   console.log(`Server listening on port ${PORT}`);
   startInstagramTokenRefresher();
   startNudger();
+  diagnoseWhatsapp().catch((err) => console.error('WA-DIAG failed:', err.message));
 });
