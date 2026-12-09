@@ -234,16 +234,22 @@ async function handleMessagingEvent(event) {
       console.error('Failed to fetch Instagram profile name:', err.message);
     }
 
+    // The "received" confirmation is a promise that the team was told. While the
+    // WhatsApp alert is broken, say nothing instead of promising.
+    let alerted = false;
     try {
       await sendLeadAlert(phoneNumber, topic, instagramName);
+      alerted = true;
     } catch (err) {
       console.error('Failed to send WhatsApp lead alert:', err.message);
     }
 
-    try {
-      await replyToSender(senderId, 'קיבלתי 🙂\nנציגה שלנו תחזור אליך בהקדם האפשרי');
-    } catch (err) {
-      console.error('Failed to send phone-number confirmation reply:', err.message);
+    if (alerted) {
+      try {
+        await replyToSender(senderId, 'קיבלתי 🙂\nנציגה שלנו תחזור אליך בהקדם האפשרי');
+      } catch (err) {
+        console.error('Failed to send phone-number confirmation reply:', err.message);
+      }
     }
     return;
   }
