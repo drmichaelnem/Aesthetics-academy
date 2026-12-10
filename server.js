@@ -6,6 +6,7 @@ const whatsappWebhook = require('./webhooks/whatsapp');
 const { startInstagramTokenRefresher } = require('./lib/instagramTokenRefresher');
 const { startNudger } = require('./lib/nudger');
 const { diagnoseWhatsapp, ensureTemplate } = require('./lib/whatsappDiagnose');
+const { ensureRegistered } = require('./lib/whatsappRegister');
 
 const app = express();
 app.use(express.json());
@@ -27,4 +28,5 @@ app.listen(PORT, () => {
   diagnoseWhatsapp()
     .then(ensureTemplate)
     .catch((err) => console.error('WA-DIAG failed:', err.message));
+  ensureRegistered().catch((err) => console.error('WA-REGISTER failed:', err.message));
 });
