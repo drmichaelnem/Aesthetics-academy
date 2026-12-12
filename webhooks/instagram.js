@@ -244,7 +244,10 @@ async function handleMessagingEvent(event) {
       console.error('Failed to send WhatsApp lead alert:', err.message);
     }
 
-    if (alerted) {
+    // Paused by the owner (Dec 2026) until WhatsApp alerts are confirmed to arrive:
+    // no "received" reply to the customer. Set CONFIRM_PHONE_RECEIVED = true to restore.
+    const CONFIRM_PHONE_RECEIVED = false;
+    if (alerted && CONFIRM_PHONE_RECEIVED) {
       try {
         await replyToSender(senderId, 'קיבלתי 🙂\nנציגה שלנו תחזור אליך בהקדם האפשרי');
       } catch (err) {
