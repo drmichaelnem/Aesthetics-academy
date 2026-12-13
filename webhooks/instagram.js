@@ -79,8 +79,11 @@ async function scheduleAiReply(senderId, text) {
 // Tells the secretary (WhatsApp) that a customer needs a human answer. Uses the
 // same approved template as the lead alert, so there is no phone number here.
 const alertedMessages = new Set();
+const TEAM_ALERTS_ENABLED = false;
 
 async function alertTeam(senderId, customerText, topic) {
+  // Turned off by the owner (Dec 2026): only leads with a phone number go to WhatsApp.
+  if (!TEAM_ALERTS_ENABLED) return;
   const key = `${senderId}:${customerText}`;
   if (alertedMessages.has(key)) return;
   alertedMessages.add(key);
