@@ -16,6 +16,7 @@ const {
   HANDOFF_WINDOW_MS,
   markManualHandoff,
   isManualHandoff,
+  lastHumanAt,
   getLastTopic,
   markHumanTakeover,
   isKnown,
@@ -65,10 +66,13 @@ async function seedTranscript(senderId) {
   }
 }
 
-async function scheduleAiReply(senderId, text) {
+const assistMode = new Map(); // senderId -> true while a team member is in the conversation
+
+async function scheduleAiReply(senderId, text, assist = false) {
   if (!transcripts.has(senderId)) await seedTranscript(senderId);
   const answeredBefore = (transcripts.get(senderId) || []).some((m) => m.role === 'assistant');
   pushTranscript(senderId, 'user', text);
+  assistMode.set(senderId, assist);
   if (!aiTimers.has(senderId)) burstStart.set(senderId, Date.now());
   clearTimeout(aiTimers.get(senderId));
   const wait = answeredBefore ? AI_FOLLOWUP_DEBOUNCE_MS : AI_DEBOUNCE_MS;
@@ -116,7 +120,25 @@ async function runAiReply(senderId) {
   const history = transcripts.get(senderId) || [];
   if (!history.length || history[history.length - 1].role !== 'user') return;
 
-  const result = await generateReply(history);
+  const assist = assistMode.get(senderId) === true;
+  const result = await generateReply(history, { assist });
+  if (assist) {
+    // A team member is in this conversation: answer only a question the approved
+    // info fully covers, quietly, and never over an answer the team gave meanwhile.
+    if (!result || result.action !== 'reply' || !result.message || !result.message.trim()) return;
+    const started = burstStart.get(senderId) || Date.now();
+    const target = 45000 + Math.random() * 30000;
+    const wait = target - (Date.now() - started);
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    if (aiTimers.has(senderId) || lastHumanAt(senderId) > started) return;
+    try {
+      await replyToSender(senderId, result.message);
+      pushTranscript(senderId, 'assistant', result.message);
+    } catch (err) {
+      console.error('Failed to send assisted AI reply:', err.message);
+    }
+    return;
+  }
   if (!result) {
     // AI unavailable: fall back to the keyword engine on the last message.
     const last = history[history.length - 1].text;
@@ -269,7 +291,11 @@ async function handleMessagingEvent(event) {
     return;
   }
 
-  if (isManualHandoff(senderId)) return;
+  if (isManualHandoff(senderId)) {
+    // The team is in this conversation, but a question the bot can answer fully is welcome.
+    if (text && isAiAvailable()) scheduleAiReply(senderId, text, true);
+    return;
+  }
 
   if (text && isAiAvailable()) {
     scheduleAiReply(senderId, text);
