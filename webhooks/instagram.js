@@ -66,6 +66,7 @@ async function seedTranscript(senderId) {
   }
 }
 
+const generation = new Map(); // senderId -> counter; only the newest run may send
 const assistMode = new Map(); // senderId -> true while a team member is in the conversation
 
 async function scheduleAiReply(senderId, text, assist = false) {
@@ -73,6 +74,7 @@ async function scheduleAiReply(senderId, text, assist = false) {
   const answeredBefore = (transcripts.get(senderId) || []).some((m) => m.role === 'assistant');
   pushTranscript(senderId, 'user', text);
   assistMode.set(senderId, assist);
+  generation.set(senderId, (generation.get(senderId) || 0) + 1);
   if (!aiTimers.has(senderId)) burstStart.set(senderId, Date.now());
   clearTimeout(aiTimers.get(senderId));
   const wait = answeredBefore ? AI_FOLLOWUP_DEBOUNCE_MS : AI_DEBOUNCE_MS;
@@ -117,6 +119,7 @@ function tooSimilar(a, b) {
 
 async function runAiReply(senderId) {
   aiTimers.delete(senderId);
+  const myGeneration = generation.get(senderId);
   const history = transcripts.get(senderId) || [];
   if (!history.length || history[history.length - 1].role !== 'user') return;
 
@@ -130,7 +133,7 @@ async function runAiReply(senderId) {
     const target = 45000 + Math.random() * 30000;
     const wait = target - (Date.now() - started);
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-    if (aiTimers.has(senderId) || lastHumanAt(senderId) > started) return;
+    if (aiTimers.has(senderId) || generation.get(senderId) !== myGeneration || lastHumanAt(senderId) > started) return;
     try {
       await replyToSender(senderId, result.message);
       pushTranscript(senderId, 'assistant', result.message);
@@ -160,7 +163,7 @@ async function runAiReply(senderId) {
   const remaining = target - (Date.now() - (burstStart.get(senderId) || Date.now()));
   if (remaining > 0) await new Promise((r) => setTimeout(r, remaining));
   // The team may have stepped in while we waited, or a newer message arrived.
-  if (isManualHandoff(senderId) || aiTimers.has(senderId)) return;
+  if (isManualHandoff(senderId) || aiTimers.has(senderId) || generation.get(senderId) !== myGeneration) return;
   const lastAnswer = [...history].reverse().find((m) => m.role === 'assistant');
   if (lastAnswer && tooSimilar(lastAnswer.text, result.message)) {
     console.log('AI reply skipped: nearly identical to the previous answer');
@@ -173,7 +176,7 @@ async function runAiReply(senderId) {
     const followup = (result.followup_message || '').trim();
     if (followup) {
       await new Promise((r) => setTimeout(r, 2000 + Math.random() * 2000));
-      if (!isManualHandoff(senderId) && !aiTimers.has(senderId)) {
+      if (!isManualHandoff(senderId) && !aiTimers.has(senderId) && generation.get(senderId) === myGeneration) {
         await replyToSender(senderId, followup);
         pushTranscript(senderId, 'assistant', followup);
       }
