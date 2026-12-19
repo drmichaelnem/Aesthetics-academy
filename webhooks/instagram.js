@@ -70,6 +70,9 @@ const generation = new Map(); // senderId -> counter; only the newest run may se
 const assistMode = new Map(); // senderId -> true while a team member is in the conversation
 
 async function scheduleAiReply(senderId, text, assist = false) {
+  // Reload the real conversation at the start of every burst, so messages sent
+  // outside the bot's memory (the nudge, team messages) are understood.
+  if (!aiTimers.has(senderId)) transcripts.delete(senderId);
   if (!transcripts.has(senderId)) await seedTranscript(senderId);
   const answeredBefore = (transcripts.get(senderId) || []).some((m) => m.role === 'assistant');
   pushTranscript(senderId, 'user', text);
